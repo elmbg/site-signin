@@ -83,6 +83,20 @@
   .evac{ background:#fff; border:1px solid var(--line); border-radius:14px; padding:14px; margin-bottom:16px; text-align:center; }
   .evac .cap{ font-size:12px; text-transform:uppercase; letter-spacing:1px; color:var(--grey); margin-bottom:10px; }
   .evac img{ max-width:100%; height:auto; border-radius:8px; border:1px solid var(--line); }
+  .fallback-box{ background:#fff; border:2px solid var(--warn); border-radius:12px;
+                 padding:14px 16px; font-size:15px; line-height:1.45; color:var(--warn);
+                 font-weight:600; text-align:center; }
+  /* closed-day (site set to "no work" today) */
+  .closedbox{ background:#fff; border:2px solid var(--warn); border-radius:12px; padding:14px 16px; margin-bottom:18px;
+              text-align:center; line-height:1.45; }
+  .closedbox .ttl{ color:var(--warn); font-weight:700; font-size:18px; }
+  .closedbox .why{ font-size:16px; font-weight:600; margin-top:2px; }
+  .closedbox .note{ font-size:15px; margin-top:8px; }
+  .smc{ margin-top:10px; font-size:15px; line-height:1.5; }
+  .smc a{ color:var(--ink); font-weight:700; }
+  .closedstep .why{ font-size:18px; font-weight:600; margin-bottom:10px; }
+  .closedstep .rule{ color:var(--warn); font-weight:700; font-size:16px; line-height:1.4; margin-bottom:14px; }
+  .closedstep .smc{ background:#fff; border:1px solid var(--line); border-radius:14px; padding:14px 16px; margin:0 0 16px; }
 </style>
 </head>
 <body>
@@ -102,8 +116,9 @@
 
   <!-- Screen 1 — Home -->
   <section id="s-home" class="screen">
+    <div class="closedbox" id="closedNoticeW" style="display:none"></div>
     <div class="home-hint">Tap to sign in or out of site</div>
-    <button class="gold bigbtn" onclick="go('in')">SIGN IN</button>
+    <button class="gold bigbtn" id="btnSignIn" onclick="go('in')">SIGN IN</button>
     <button class="dark bigbtn" onclick="go('out')">SIGN OUT</button>
     <div class="warn">Your Site Induction must be completed before signing&nbsp;in.</div>
   </section>
@@ -134,8 +149,9 @@
 
   <!-- V-home -->
   <section id="s-v-home" class="screen">
+    <div class="closedbox" id="closedNoticeV" style="display:none"></div>
     <div class="home-hint">Visitor sign in / out</div>
-    <button class="gold bigbtn" onclick="vGo('in')">VISITOR SIGN IN</button>
+    <button class="gold bigbtn" id="btnVSignIn" onclick="vGo('in')">VISITOR SIGN IN</button>
     <button class="dark bigbtn" onclick="vGo('out')">VISITOR SIGN OUT</button>
     <div class="warn">All visitors must remain with an inducted escort at all&nbsp;times.</div>
   </section>
@@ -146,7 +162,13 @@
     <div class="rules" id="vRules"></div>
     <div class="evac" id="vEvac">
       <div class="cap">Site Evacuation Plan</div>
-      <img id="vEvacImg" alt="Site evacuation plan" onerror="document.getElementById('vEvac').style.display='none'">
+      <img id="vEvacImg" alt="Site evacuation plan"
+           onerror="
+             var fb=document.createElement('div');
+             fb.className='fallback-box';
+             fb.textContent='Evacuation plan unavailable — ask your escort or the site manager to show you the assembly point before signing in.';
+             this.parentNode.replaceChild(fb,this);
+           ">
     </div>
     <button class="dark" onclick="vAckContinue()">I have read the site rules — continue</button>
     <button class="ghost" onclick="vHome()">Cancel</button>
@@ -200,6 +222,22 @@
     <button class="ghost" onclick="vHome()">Cancel</button>
   </section>
 
+  <!-- ================= CLOSED-DAY STEP (sign-IN only, mode Flag) ================= -->
+  <section id="s-closed" class="screen closedstep">
+    <h1>Site closed today</h1>
+    <div class="why" id="closedStepReason"></div>
+    <div class="rule">Do not enter unless the Elm Site Manager has authorised you to be on site today.</div>
+    <div id="closedStepSM"></div>
+    <div class="decl">
+      <input type="checkbox" id="closedBox" onchange="closedCheck()">
+      <label for="closedBox">I am authorised to be on site today</label>
+    </div>
+    <label class="fieldlbl" for="closedWho">Who authorised you?</label>
+    <input type="text" id="closedWho" maxlength="100" placeholder="Who authorised you?" autocomplete="off" oninput="closedCheck()">
+    <button class="dark" id="closedBtn" onclick="closedContinue()" disabled>Continue</button>
+    <button class="ghost" onclick="closedCancel()">Back</button>
+  </section>
+
   <!-- ================= SHARED ================= -->
 
   <!-- Screen 4 — Success (auto full page reload after 5s) -->
@@ -207,6 +245,7 @@
     <div class="big" id="successBig">Done</div>
     <div class="nm" id="successName"></div>
     <div class="muted" id="successDetail"></div>
+    <div class="muted" id="successClosed" style="margin-top:8px"></div>
     <div style="margin-top:28px"><button class="dark" onclick="location.reload()">Done</button></div>
   </section>
 
@@ -299,6 +338,12 @@ let PROJECT_NAME = PROJECT;// full project name from the lookup flow (falls back
 let mode     = 'in';      // 'in' | 'out' (worker)
 let selected = null;      // chosen worker object
 
+// closed-day state (from the lookup response "closed" field; null = server did not say)
+let CLOSED = null;        // { isClosed, reason, mode:'Flag'|'Block', smName, smMobile, sm2Name, sm2Mobile }
+let closedAuth = '';      // "Who authorised you?" text, sent as closedAuthorisedBy on sign-IN / visitor-create only
+let closedNext = null, closedBack = null;   // continuation / return for the closed-day step
+const CLOSED_LINE = 'Recorded as a closed-day sign-in. The site manager has been notified.';
+
 // visitor state
 let OPEN_VISITORS = [];    // [{visitorId, name, company, signInTime}]
 let vData = { firstName:'', lastName:'', company:'', reason:'', escortName:'', escortInductionId:null };
@@ -350,9 +395,98 @@ function readLookup(d){
   return { workers:null, projectName:null };
 }
 
+/* ---- closed day ---- */
+// pick up "closed" from a lookup response; absent field leaves the state untouched (page works as before)
+function readClosed(d){
+  if(!d || Array.isArray(d) || !d.closed || typeof d.closed !== 'object') return;
+  const c = d.closed;
+  CLOSED = {
+    isClosed: (c.isClosed === true || c.isClosed === 'true'),
+    reason:   String(c.reason || ''),
+    mode:     (String(c.mode || '').toLowerCase() === 'block') ? 'Block' : 'Flag',
+    smName:   String(c.smName || ''),   smMobile:  String(c.smMobile || ''),
+    sm2Name:  String(c.sm2Name || ''),  sm2Mobile: String(c.sm2Mobile || '')
+  };
+}
+function closedBlocked(){ return !!(CLOSED && CLOSED.isClosed && CLOSED.mode === 'Block'); }
+function closedGate(){    return !!(CLOSED && CLOSED.isClosed && CLOSED.mode !== 'Block'); }
+function mk(tag, cls, text){ const e=document.createElement(tag); if(cls) e.className=cls; if(text!=null) e.textContent=text; return e; }
+// site manager contact block (all text via textContent); null when no name is known
+function smContact(){
+  if(!CLOSED || (!CLOSED.smName && !CLOSED.sm2Name)) return null;
+  const box = mk('div','smc');
+  function line(label, name, mobile){
+    if(!name) return;
+    const ln = mk('div', null, label + ': ' + name);
+    const tel = (mobile||'').replace(/[^0-9+]/g,'');
+    if(tel){
+      ln.appendChild(document.createTextNode(' — '));
+      const a = mk('a', null, mobile); a.href = 'tel:' + tel;
+      ln.appendChild(a);
+    }
+    box.appendChild(ln);
+  }
+  line('Site manager', CLOSED.smName, CLOSED.smMobile);
+  line('Site manager (2nd)', CLOSED.sm2Name, CLOSED.sm2Mobile);
+  return box;
+}
+// notice on the worker + visitor home screens; Block hides the sign-in buttons
+function renderClosedNotice(){
+  const on = !!(CLOSED && CLOSED.isClosed);
+  ['closedNoticeW','closedNoticeV'].forEach(function(id){
+    const el = document.getElementById(id); if(!el) return;
+    el.innerHTML = '';
+    if(!on){ el.style.display = 'none'; return; }
+    el.appendChild(mk('div','ttl','Site closed today'));
+    if(CLOSED.reason) el.appendChild(mk('div','why',CLOSED.reason));
+    if(closedBlocked()){
+      el.appendChild(mk('div','note','Sign in is not available today. Sign out is still available.'));
+      const c = smContact(); if(c) el.appendChild(c);
+    } else {
+      el.appendChild(mk('div','note','You can sign in only if the Elm Site Manager has authorised you to be on site today.'));
+    }
+    el.style.display = 'block';
+  });
+  ['btnSignIn','btnVSignIn'].forEach(function(id){
+    const b = document.getElementById(id); if(b) b.style.display = closedBlocked() ? 'none' : '';
+  });
+}
+// closed-day step shown before the normal sign-in confirmation
+function showClosedStep(next, back){
+  closedNext = next; closedBack = back; closedAuth = '';
+  document.getElementById('closedStepReason').textContent = (CLOSED && CLOSED.reason) || '';
+  const sm = document.getElementById('closedStepSM'); sm.innerHTML = '';
+  const c = smContact(); if(c) sm.appendChild(c);
+  document.getElementById('closedBox').checked = false;
+  document.getElementById('closedWho').value = '';
+  closedCheck();
+  show('s-closed');
+}
+function closedCheck(){
+  const who = document.getElementById('closedWho').value.trim();
+  document.getElementById('closedBtn').disabled = !(document.getElementById('closedBox').checked && who.length > 0 && who.length <= 100);
+}
+function closedContinue(){
+  const who = document.getElementById('closedWho').value.trim().slice(0,100);
+  if(!document.getElementById('closedBox').checked || !who) return;
+  closedAuth = who;
+  if(closedNext) closedNext();
+}
+function closedCancel(){ closedAuth = ''; if(closedBack) closedBack(); }
+// server said SITE_CLOSED on a sign-in write: show its message + contact, no retry, back to start
+function siteClosedScreen(d){
+  document.getElementById('errBig').textContent = 'Site closed today';
+  document.getElementById('errMsg').textContent = (d && d.message) || 'This site is closed today. Please contact the site manager.';
+  const act = document.getElementById('errAction'); act.innerHTML = '';
+  const c = smContact(); if(c) act.appendChild(c);
+  const b = mk('button','dark','Back to start'); b.style.marginTop = '18px'; b.onclick = function(){ location.reload(); };
+  act.appendChild(b);
+  show('s-error');
+}
+
 /* ---- navigation (worker) ---- */
 function home(){
-  selected=null;
+  selected=null; closedAuth='';
   document.getElementById('searchInput').value='';
   document.getElementById('results').innerHTML='';
   document.getElementById('searchMsg').innerHTML='';
@@ -362,6 +496,7 @@ function home(){
 }
 
 function go(m){
+  if(m==='in' && closedBlocked()){ renderClosedNotice(); return; }   // Block: no sign-in path
   mode = m;
   document.getElementById('searchTitle').textContent =
     (mode==='in' ? 'Sign In — find your name' : 'Sign Out — find your name');
@@ -415,8 +550,15 @@ function renderList(q){
 }
 
 /* ---- confirm (worker) ---- */
-function choose(w){
+function choose(w, passed){
   selected=w;
+  if(mode==='in'){
+    if(closedBlocked()){ renderClosedNotice(); home(); return; }
+    if(!passed && closedGate()){            // closed-day step first (sign-IN only; sign-out never gated)
+      showClosedStep(function(){ choose(w, true); }, function(){ show('s-search'); });
+      return;
+    }
+  }
   document.getElementById('confirmMsg').innerHTML='';
   const now=new Date();
   document.getElementById('confirmTitle').textContent = (mode==='in'?'Confirm Sign In':'Confirm Sign Out');
@@ -448,11 +590,15 @@ async function submit(){
   const ts=new Date().toISOString();
 
   if(mode==='in'){
-    const r=await post(SIGNIN_URL,{ projectCode:PROJECT, inductionId:selected.inductionId,
+    const body={ projectCode:PROJECT, inductionId:selected.inductionId,
       workerName:selected.workerName, company:selected.company||'', contractorId:(selected.contractorId??null),
-      declaration:true, timestamp:ts });
+      declaration:true, timestamp:ts };
+    if(closedAuth) body.closedAuthorisedBy = closedAuth;   // closed-day sign-IN only
+    const r=await post(SIGNIN_URL, body);
     if(r.ok && r.data && r.data.success){
-      succeed('Signed In', selected.workerName, 'at '+fmtTime(ts));
+      succeed('Signed In', selected.workerName, 'at '+fmtTime(ts), r.data.closedDay===true ? CLOSED_LINE : '');
+    } else if(r.status===403 && r.data && r.data.error==='SITE_CLOSED'){
+      siteClosedScreen(r.data);
     } else if(r.status===409){
       confirmFail('You are already signed in. Please sign out first.');
     } else { confirmFail('Something went wrong — please try again.'); }
@@ -470,10 +616,11 @@ async function submit(){
   }
 }
 
-function succeed(big,name,detail){
+function succeed(big,name,detail,extra){
   document.getElementById('successBig').textContent=big;
   document.getElementById('successName').textContent=name;
   document.getElementById('successDetail').textContent=detail||'';
+  document.getElementById('successClosed').textContent=extra||'';
   show('s-success');
   setTimeout(()=>location.reload(), RELOAD_MS);   // full page reload — fresh cache for next worker
 }
@@ -487,6 +634,7 @@ function confirmFail(msg){
 /* ================= VISITOR MODE ================= */
 
 function vHome(){
+  closedAuth='';
   vData = { firstName:'', lastName:'', company:'', reason:'', escortName:'', escortInductionId:null };
   ['vFirst','vLast','vCompany','vReason','vEscortInput','vOutInput'].forEach(id=>{ const el=document.getElementById(id); if(el) el.value=''; });
   ['vDetailsMsg','vEscortMsg','vEscortResults','vDeclMsg','vOutMsg','vOutResults'].forEach(id=>{ const el=document.getElementById(id); if(el) el.innerHTML=''; });
@@ -494,12 +642,18 @@ function vHome(){
   show('s-v-home');
 }
 
-function vGo(m){
+function vGo(m, passed){
   if(m==='in'){
+    if(closedBlocked()){ renderClosedNotice(); return; }   // Block: no visitor sign-in path
+    if(!passed && closedGate()){                           // closed-day step before the visitor sequence (sign-IN only)
+      showClosedStep(function(){ vGo('in', true); }, function(){ show('s-v-home'); });
+      return;
+    }
     // start the sign-in sequence at the acknowledgment screen
     document.getElementById('vRules').innerHTML = RULES_HTML;
-    document.getElementById('vEvacImg').src = 'evac-' + (PROJECT||'') + '.png';
-    document.getElementById('vEvac').style.display = '';   // re-show in case a prior onerror hid it
+    var _ei = document.getElementById('vEvacImg');
+    if(_ei) _ei.src = 'evac-' + (PROJECT||'') + '.png';  // null-safe: onerror replaces the img element
+    document.getElementById('vEvac').style.display = '';   // card stays visible even if image errored
     show('s-v-ack');
   } else {
     // sign out — list currently on-site visitors
@@ -588,14 +742,18 @@ async function vSubmit(){
   const btn=document.getElementById('vSubmitBtn'); btn.disabled=true; btn.textContent='Please wait…';
   document.getElementById('vDeclMsg').innerHTML='';
   const ts=new Date().toISOString();
-  const r=await post(VISITOR_CREATE_URL,{
+  const body={
     projectCode:PROJECT,
     firstName:vData.firstName, lastName:vData.lastName, company:vData.company,
     reasonForVisit:vData.reason, escortName:vData.escortName,
     escortInductionId:vData.escortInductionId,
-    declaration:true, timestamp:ts });
+    declaration:true, timestamp:ts };
+  if(closedAuth) body.closedAuthorisedBy = closedAuth;   // closed-day visitor sign-IN only
+  const r=await post(VISITOR_CREATE_URL, body);
   if(r.ok && r.data && r.data.success){
-    succeed('Signed In', vData.firstName+' '+vData.lastName, 'Visitor — at '+fmtTime(ts)+' · escort '+vData.escortName);
+    succeed('Signed In', vData.firstName+' '+vData.lastName, 'Visitor — at '+fmtTime(ts)+' · escort '+vData.escortName, r.data.closedDay===true ? CLOSED_LINE : '');
+  } else if(r.status===403 && r.data && r.data.error==='SITE_CLOSED'){
+    siteClosedScreen(r.data);
   } else {
     document.getElementById('vDeclMsg').innerHTML='<div class="msg">Something went wrong — please try again or see site management.</div>';
     btn.disabled=false; btn.textContent='Confirm & sign in';
@@ -678,6 +836,7 @@ async function loadCache(){
   if(!r.ok || !workers) return 'network';
   WORKERS = workers;
   if(projectName){ PROJECT_NAME = projectName; }
+  readClosed(r.data); renderClosedNotice();
   setLabel();
   return 'ok';
 }
@@ -687,7 +846,7 @@ async function refreshCache(){
   if(MODE==='visitor'){ vRefreshCache(); return; }
   const r=await post(LOOKUP_URL,{ projectCode:PROJECT, searchName:'' }, 3);
   const { workers, projectName } = readLookup(r.data);
-  if(r.ok && workers){ WORKERS = workers; if(projectName){ PROJECT_NAME = projectName; setLabel(); } }
+  if(r.ok && workers){ WORKERS = workers; if(projectName){ PROJECT_NAME = projectName; setLabel(); } readClosed(r.data); renderClosedNotice(); }
 }
 
 async function init(){
@@ -725,7 +884,7 @@ function vReadLookup(d){
 async function vRefreshCache(){
   const r=await post(VISITOR_LOOKUP_URL,{ projectCode:PROJECT }, 3);
   const { openVisitors, projectName } = vReadLookup(r.data);
-  if(r.ok && openVisitors){ OPEN_VISITORS = openVisitors; if(projectName){ PROJECT_NAME=projectName; setLabel(); } }
+  if(r.ok && openVisitors){ OPEN_VISITORS = openVisitors; if(projectName){ PROJECT_NAME=projectName; setLabel(); } readClosed(r.data); renderClosedNotice(); }
 }
 
 async function vInit(){
